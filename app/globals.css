@@ -1,0 +1,29 @@
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #f5f6f8; color: #1c2430; }
+.container { max-width: 1100px; margin: 0 auto; padding: 16px; }
+.nav { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; background: #14365d; color: #fff; padding: 10px 16px; }
+.nav a { color: #cfe0f5; text-decoration: none; padding: 4px 8px; border-radius: 6px; }
+.nav a.active, .nav a:hover { background: #24508a; color: #fff; }
+h1 { font-size: 22px; margin: 8px 0 14px; } h2 { font-size: 17px; margin: 0 0 10px; }
+.card { background: #fff; border: 1px solid #e1e5ea; border-radius: 10px; padding: 14px; margin-bottom: 14px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.stat { background: #fff; border: 1px solid #e1e5ea; border-radius: 10px; padding: 12px; }
+.stat .v { font-size: 20px; font-weight: 700; margin-top: 4px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+input, select, textarea { padding: 8px 10px; border: 1px solid #c8cfd8; border-radius: 6px; font-size: 14px; background: #fff; }
+label.f { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #5a6675; }
+.btn { background: #14365d; color: #fff; border: 0; padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 14px; }
+.btn.secondary { background: #e6ebf2; color: #14365d; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #eceff3; }
+th { background: #f0f3f7; font-weight: 600; }
+.right { text-align: right; } .muted { color: #6b7684; font-size: 13px; }
+.err { color: #b3261e; font-size: 13px; } .ok { color: #1b7a3a; font-size: 13px; }
+.pick { padding: 8px; cursor: pointer; border-bottom: 1px solid #eee; } .pick:hover { background: #eef3fa; }
+.tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #e6ebf2; }
+.scroll { overflow-x: auto; }
+.future { color: #8a94a1; }
+.receipt { max-width: 520px; margin: 0 auto; background: #fff; padding: 24px; border: 1px solid #ccc; }
+@media print { .noprint { display: none !important; } body { background: #fff; } .receipt { border: 0; } .container { padding: 0; } }
+@media (max-width: 600px) { .container { padding: 10px; } }
