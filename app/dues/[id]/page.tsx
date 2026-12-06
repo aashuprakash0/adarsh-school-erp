@@ -74,7 +74,7 @@ export default function PublicDuesSlipPage() {
   }, [id]);
 
   if (err) return <p className="err">{err}</p>;
-  if (!dues) return <p>Loading dues statement…</p>;
+  if (!dues) return <p>Loading fee statement…</p>;
 
   const items: any[] = dues.items || [];
   const totalDue = Number(dues.total_due || 0);
@@ -82,15 +82,6 @@ export default function PublicDuesSlipPage() {
   const classLine = `${dues.class_name || ''} ${dues.section || ''}`.trim();
   const fullAddress = [dues.address, dues.area].filter(Boolean).join(', ');
   const generatedAt = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
-
-  const upiDeepLink =
-    SCHOOL_UPI_ID && totalDue > 0
-      ? `upi://pay?pa=${encodeURIComponent(SCHOOL_UPI_ID)}&pn=${encodeURIComponent(
-          'Adarsh Avasiya School'
-        )}&am=${totalDue.toFixed(2)}&cu=INR&tn=${encodeURIComponent(
-          `Fee ${dues.admission_no} ${dues.name}`
-        )}`
-      : '';
 
   async function handleDownloadDuesPdf() {
     setPdfBusy(true);
@@ -124,10 +115,9 @@ export default function PublicDuesSlipPage() {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(11);
       doc.setTextColor(185, 28, 28);
-      doc.text(`Fee Dues Reminder (Till ${asOfMonthText})`, pageW / 2, y + 2, { align: 'center' });
+      doc.text(`Fee Dues Statement (Till ${asOfMonthText})`, pageW / 2, y + 2, { align: 'center' });
       y += 7;
 
-      // Student Info Box
       const lines = [
         `Student: ${dues.name}   |   Class: ${classLine || '-'}   |   Adm No: ${dues.admission_no}`,
         `Parent / Guardian: ${dues.guardian_name || '-'}   |   Mobile: ${dues.phone || '-'}`,
@@ -145,7 +135,6 @@ export default function PublicDuesSlipPage() {
       });
       y += boxH + 7;
 
-      // Dues Table
       doc.setFillColor(241, 245, 249);
       doc.rect(margin, y, contentW, 8, 'F');
       doc.setFont('helvetica', 'bold');
@@ -172,29 +161,22 @@ export default function PublicDuesSlipPage() {
       doc.text(pdfCurrency(totalDue), pageW - margin - 3, y + 6, { align: 'right' });
       y += 14;
 
-      // Embed School UPI QR Code if public/qr.png exists
       const qrImg = await loadImageDataUrl('/qr.png');
       if (qrImg) {
-        const qrSize = 44;
+        const qrSize = 42;
         doc.addImage(qrImg.dataUrl, 'PNG', (pageW - qrSize) / 2, y, qrSize, qrSize);
         y += qrSize + 5;
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(9.5);
-        doc.setTextColor(15, 23, 42);
-        doc.text('Scan QR Code with PhonePe / GPay / Paytm to Pay School Fees', pageW / 2, y, {
-          align: 'center',
-        });
-        y += 5;
       }
 
       if (SCHOOL_UPI_ID) {
-        doc.setFont('helvetica', 'normal');
+        doc.setFont('helvetica', 'bold');
         doc.setFontSize(9.5);
         doc.setTextColor(30, 58, 138);
         doc.text(`School UPI ID: ${SCHOOL_UPI_ID}`, pageW / 2, y, { align: 'center' });
         y += 5;
       }
 
+      doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
       doc.setTextColor(100, 116, 139);
       doc.text(`Generated on: ${generatedAt} (IST)`, pageW / 2, y + 2, { align: 'center' });
@@ -221,7 +203,7 @@ export default function PublicDuesSlipPage() {
           disabled={pdfBusy}
           onClick={handleDownloadDuesPdf}
         >
-          {pdfBusy ? 'Generating PDF…' : 'Download Dues PDF (with QR)'}
+          {pdfBusy ? 'Generating PDF…' : 'Download Dues PDF'}
         </button>
       </div>
 
@@ -257,7 +239,7 @@ export default function PublicDuesSlipPage() {
             color: '#b91c1c',
           }}
         >
-          Fee Dues Reminder (Till {asOfMonthText})
+          Fee Dues Statement (Till {asOfMonthText})
         </p>
 
         <div
@@ -292,9 +274,9 @@ export default function PublicDuesSlipPage() {
         </div>
 
         {totalDue <= 0 ? (
-          <p
+          <div
             style={{
-              padding: 12,
+              padding: 14,
               borderRadius: 6,
               background: '#dcfce7',
               color: '#15803d',
@@ -302,8 +284,8 @@ export default function PublicDuesSlipPage() {
               textAlign: 'center',
             }}
           >
-            All school fees up to {asOfMonthText} are paid (₹0.00 due). Thank you!
-          </p>
+            ✓ All school fees up to {asOfMonthText} are paid (₹0.00 due). Thank you!
+          </div>
         ) : (
           <>
             <table>
@@ -335,32 +317,27 @@ export default function PublicDuesSlipPage() {
               </tbody>
             </table>
 
-            {/* School UPI QR Code Payment Box */}
             <div
               style={{
                 marginTop: 16,
                 padding: 14,
                 borderRadius: 8,
-                border: '1.5px solid #cbd5e1',
+                border: '1px solid #cbd5e1',
                 background: '#f8fafc',
                 textAlign: 'center',
               }}
             >
-              <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: 6 }}>
-                QR कोड स्कैन कर ऑनलाइन फीस जमा करें / Scan &amp; Pay via UPI
-              </div>
-
               {qrAvailable && (
                 <img
                   src="/qr.png"
                   alt="School UPI QR Code"
                   onError={() => setQrAvailable(false)}
                   style={{
-                    maxWidth: 190,
+                    maxWidth: 180,
                     width: '100%',
                     height: 'auto',
                     display: 'inline-block',
-                    margin: '6px auto',
+                    marginBottom: 8,
                     borderRadius: 8,
                     border: '1px solid #e2e8f0',
                     background: '#ffffff',
@@ -368,35 +345,13 @@ export default function PublicDuesSlipPage() {
                   }}
                 />
               )}
-
               {SCHOOL_UPI_ID && (
-                <div style={{ fontSize: 13, fontWeight: 600, color: '#1e3a8a', marginTop: 4 }}>
-                  UPI ID: {SCHOOL_UPI_ID}
+                <div style={{ fontSize: 13.5, fontWeight: 700, color: '#1e3a8a', marginBottom: 4 }}>
+                  School UPI ID: {8797147501@ybl}
                 </div>
               )}
-
-              {upiDeepLink && (
-                <div className="noprint" style={{ marginTop: 10 }}>
-                  <a
-                    href={upiDeepLink}
-                    style={{
-                      display: 'inline-block',
-                      padding: '8px 16px',
-                      borderRadius: 6,
-                      background: '#16a34a',
-                      color: '#ffffff',
-                      fontWeight: 600,
-                      fontSize: 13,
-                      textDecoration: 'none',
-                    }}
-                  >
-                    Pay {inr(totalDue)} via UPI App
-                  </a>
-                </div>
-              )}
-
-              <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
-                भुगतान के बाद रसीद के लिए स्क्रीनशॉट स्कूल व्हाट्सएप नंबर पर भेजें।
+              <div style={{ fontSize: 13, color: '#334155' }}>
+                कृपया स्कूल काउंटर पर बकाया फीस जमा करें। / Kindly deposit pending fees at the school counter.
               </div>
             </div>
           </>
