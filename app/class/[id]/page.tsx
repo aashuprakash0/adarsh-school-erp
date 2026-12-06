@@ -4,22 +4,7 @@ import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { inr, monthLabel, todayIST } from '@/lib/format';
-
-function formatWhatsAppPhone(rawPhone?: string | null): string {
-  if (!rawPhone) return '';
-  const digits = String(rawPhone).replace(/\D/g, '');
-  if (digits.length === 12 && digits.startsWith('91')) return digits;
-  if (digits.length >= 10) return `91${digits.slice(-10)}`;
-  return '';
-}
-
-function buildWhatsAppUrl(phone: string | null | undefined, message: string): string {
-  const waPhone = formatWhatsAppPhone(phone);
-  const encoded = encodeURIComponent(message);
-  return waPhone
-    ? `https://wa.me/${waPhone}?text=${encoded}`
-    : `https://wa.me/?text=${encoded}`;
-}
+import { buildSingleDuesWhatsAppUrl, type WhatsAppLang } from '@/lib/whatsapp';
 
 export default function ClassStudentsPage() {
   const { id } = useParams<{ id: string }>();
@@ -29,6 +14,7 @@ export default function ClassStudentsPage() {
   const [cls, setCls] = useState<any>(null);
   const [years, setYears] = useState<any[]>([]);
   const [yearId, setYearId] = useState<string>(initialYear);
+  const [waLang, setWaLang] = useState<WhatsAppLang>('bilingual');
   const [students, setStudents] = useState<any[]>([]);
   const [charges, setCharges] = useState<any[]>([]);
   const [search, setSearch] = useState('');
@@ -163,25 +149,6 @@ export default function ClassStudentsPage() {
     );
   }, [enrichedStudents]);
 
-  function getStudentDuesWhatsAppUrl(s: any) {
-    const clsLine = `${cls?.name || ''} ${s.section || ''}`.trim();
-    const lines = [
-      `*ADARSH AVASIYA SCHOOL*`,
-      `Laukahi, Madhubani (Bihar) - 847108`,
-      ``,
-      `Dear ${s.guardian_name || 'Parent'},`,
-      `Fee dues reminder for *${s.name}* (Adm #${s.admission_no}${clsLine ? ` · Class: ${clsLine}` : ''}):`,
-      s.backDues > 0 ? `• Back Dues (before ${currentMonthLabel}): ${inr(s.backDues)}` : '',
-      s.currentMonthDue > 0 ? `• Current Month (${currentMonthLabel}): ${inr(s.currentMonthDue)}` : '',
-      `*Total Payable Till ${currentMonthLabel}: ${inr(s.totalDueTillMonth)}*`,
-      ``,
-      `Kindly clear the pending school fees at the earliest.`,
-      `Thank you.`,
-    ].filter((line, idx, arr) => line !== '' || (arr[idx - 1] !== '' && idx < arr.length - 1));
-
-    return buildWhatsAppUrl(s.phone, lines.join('\n'));
-  }
-
   return (
     <div>
       <div
@@ -206,18 +173,32 @@ export default function ClassStudentsPage() {
           </h1>
         </div>
 
-        {years.length > 0 && (
+        <div className="row" style={{ gap: 10, alignItems: 'flex-end' }}>
           <label className="f">
-            Academic year
-            <select value={yearId} onChange={(e) => setYearId(e.target.value)}>
-              {years.map((y) => (
-                <option key={y.id} value={y.id}>
-                  {y.name}
-                </option>
-              ))}
+            WhatsApp Msg
+            <select
+              value={waLang}
+              onChange={(e) => setWaLang(e.target.value as WhatsAppLang)}
+            >
+              <option value="bilingual">English + हिंदी</option>
+              <option value="hindi">हिंदी Only</option>
+              <option value="english">English Only</option>
             </select>
           </label>
-        )}
+
+          {years.length > 0 && (
+            <label className="f">
+              Academic year
+              <select value={yearId} onChange={(e) => setYearId(e.target.value)}>
+                {years.map((y) => (
+                  <option key={y.id} value={y.id}>
+                    {y.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
       </div>
 
       {err && <p className="err">{err}</p>}
@@ -298,6 +279,21 @@ export default function ClassStudentsPage() {
                 {filteredStudents.map((s) => {
                   const fullAddress = [s.address, s.area].filter(Boolean).join(', ');
                   const collectHref = `/collect?student=${s.id}&year=${yearId}`;
+                  const waHref =
+                    s.totalDueTillMonth > 0
+                      ? buildSingleDuesWhatsAppUrl({
+                          studentName: s.name,
+                          admissionNo: s.admission_no,
+                          classLine: `${cls?.name || ''} ${s.section || ''}`.trim(),
+                          guardianName: s.guardian_name,
+                          phone: s.phone,
+                          currentMonthText: currentMonthLabel,
+                          totalDue: s.totalDueTillMonth,
+                          backDues: s.backDues,
+                          currentMonthDue: s.currentMonthDue,
+                          lang: waLang,
+                        })
+                      : '';
                   return (
                     <tr key={s.id}>
                       <td>
@@ -394,9 +390,9 @@ export default function ClassStudentsPage() {
                           >
                             Collect Fee
                           </Link>
-                          {s.totalDueTillMonth > 0 && (
+                          {waHref && (
                             <a
-                              href={getStudentDuesWhatsAppUrl(s)}
+                              href={waHref}
                               target="_blank"
                               rel="noreferrer"
                               style={{
