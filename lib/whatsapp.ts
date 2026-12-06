@@ -2,7 +2,7 @@ import { inr, monthLabel } from '@/lib/format';
 
 export type WhatsAppLang = 'bilingual' | 'hindi' | 'english';
 
-// Optional: Enter your school UPI ID here (e.g. '9835012345@ybl') to enable direct UPI app payment button
+// Enter your school UPI ID here (e.g. '8292493246@ybl') to enable direct 1-tap UPI app payment
 export const SCHOOL_UPI_ID = '';
 
 export function formatWhatsAppPhone(rawPhone?: string | null): string {
@@ -100,18 +100,19 @@ export function buildSingleDuesWhatsAppUrl(params: SingleDuesParams): string {
     }
   }
 
-  const qrLines: string[] = [];
+  const payLinkLines: string[] = [];
   if (SCHOOL_UPI_ID) {
-    qrLines.push(`UPI ID: *${SCHOOL_UPI_ID}*`);
+    payLinkLines.push(`School UPI ID: *${SCHOOL_UPI_ID}*`);
   }
   if (duesLink) {
-    qrLines.push(
+    payLinkLines.push(
       lang === 'hindi'
-        ? `QR कोड से भुगतान करें व बकाया पर्ची देखें: ${duesLink}`
+        ? `सीधे ऑनलाइन भुगतान करें / QR देखें:`
         : lang === 'english'
-        ? `Scan School QR & View Dues Slip: ${duesLink}`
-        : `QR कोड से भुगतान करें / Pay via QR: ${duesLink}`
+        ? `Pay Directly Online / Scan School QR:`
+        : `ऑनलाइन भुगतान लिंक / Direct Pay Link:`
     );
+    payLinkLines.push(duesLink);
   }
 
   let bodyLines: string[] = [];
@@ -123,8 +124,9 @@ export function buildSingleDuesWhatsAppUrl(params: SingleDuesParams): string {
       ...detailLines,
       `*कुल बकाया राशि: ${inr(totalDue)}*`,
       ``,
-      ...qrLines,
-      `कृपया शीघ्र स्कूल काउंटर पर या QR/UPI के माध्यम से बकाया फीस जमा करें।`,
+      ...payLinkLines,
+      ``,
+      `कृपया शीघ्र स्कूल काउंटर पर या ऊपर दिए लिंक से बकाया फीस जमा करें।`,
       `धन्यवाद।`,
     ];
   } else if (lang === 'english') {
@@ -134,8 +136,9 @@ export function buildSingleDuesWhatsAppUrl(params: SingleDuesParams): string {
       ...detailLines,
       `*Total Payable Till ${currentMonthText}: ${inr(totalDue)}*`,
       ``,
-      ...qrLines,
-      `Kindly deposit the pending school fees at the counter or via QR/UPI at the earliest.`,
+      ...payLinkLines,
+      ``,
+      `Kindly pay the pending school fees at the counter or via the direct payment link above.`,
       `Thank you.`,
     ];
   } else {
@@ -145,8 +148,9 @@ export function buildSingleDuesWhatsAppUrl(params: SingleDuesParams): string {
       ...detailLines,
       `*कुल देय राशि / Total Due Till ${currentMonthText}: ${inr(totalDue)}*`,
       ``,
-      ...qrLines,
-      `कृपया शीघ्र स्कूल काउंटर पर या QR/UPI के माध्यम से बकाया फीस जमा करें।`,
+      ...payLinkLines,
+      ``,
+      `कृपया शीघ्र स्कूल काउंटर पर या ऊपर दिए लिंक से बकाया फीस जमा करें।`,
       `धन्यवाद / Thank you.`,
     ];
   }
@@ -194,18 +198,19 @@ export function buildFamilyDuesWhatsAppUrl(params: FamilyDuesParams): string {
         : `• *${c.name}* (${c.classLine}) — बकाया / Due: *${inr(c.due)}*`
     );
 
-  const qrLines: string[] = [];
+  const payLinkLines: string[] = [];
   if (SCHOOL_UPI_ID) {
-    qrLines.push(`UPI ID: *${SCHOOL_UPI_ID}*`);
+    payLinkLines.push(`School UPI ID: *${SCHOOL_UPI_ID}*`);
   }
   if (duesLink) {
-    qrLines.push(
+    payLinkLines.push(
       lang === 'hindi'
-        ? `QR कोड से भुगतान करें: ${duesLink}`
+        ? `सीधे ऑनलाइन भुगतान करें / QR देखें:`
         : lang === 'english'
-        ? `Pay via School QR: ${duesLink}`
-        : `QR कोड से भुगतान करें / Pay via QR: ${duesLink}`
+        ? `Pay Directly Online / Scan School QR:`
+        : `ऑनलाइन भुगतान लिंक / Direct Pay Link:`
     );
+    payLinkLines.push(duesLink);
   }
 
   let bodyLines: string[] = [];
@@ -217,7 +222,8 @@ export function buildFamilyDuesWhatsAppUrl(params: FamilyDuesParams): string {
       ...childLines,
       `*कुल परिवार बकाया राशि: ${inr(totalFamilyDue)}*`,
       ``,
-      ...qrLines,
+      ...payLinkLines,
+      ``,
       `कृपया शीघ्र बकाया फीस जमा करें।`,
       `धन्यवाद।`,
     ];
@@ -228,8 +234,9 @@ export function buildFamilyDuesWhatsAppUrl(params: FamilyDuesParams): string {
       ...childLines,
       `*Total Family Payable: ${inr(totalFamilyDue)}*`,
       ``,
-      ...qrLines,
-      `Kindly clear the pending dues at the earliest.`,
+      ...payLinkLines,
+      ``,
+      `Kindly clear the pending dues via the link above or at the school counter.`,
       `Thank you.`,
     ];
   } else {
@@ -239,7 +246,8 @@ export function buildFamilyDuesWhatsAppUrl(params: FamilyDuesParams): string {
       ...childLines,
       `*कुल परिवार बकाया / Total Family Due: ${inr(totalFamilyDue)}*`,
       ``,
-      ...qrLines,
+      ...payLinkLines,
+      ``,
       `कृपया शीघ्र बकाया फीस जमा करें।`,
       `धन्यवाद / Thank you.`,
     ];
