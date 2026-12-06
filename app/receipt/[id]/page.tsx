@@ -4,6 +4,7 @@ import { useParams } from 'next/navigation';
 import { jsPDF } from 'jspdf';
 import { supabase } from '@/lib/supabase';
 import { inr, monthLabel } from '@/lib/format';
+import { formatWhatsAppPhone } from '@/lib/whatsapp';
 
 function pdfCurrency(val: number | string) {
   const num = Number(val || 0);
@@ -14,14 +15,6 @@ function pdfCurrency(val: number | string) {
       maximumFractionDigits: 2,
     })
   );
-}
-
-function formatWhatsAppPhone(rawPhone?: string | null): string {
-  if (!rawPhone) return '';
-  const digits = String(rawPhone).replace(/\D/g, '');
-  if (digits.length === 12 && digits.startsWith('91')) return digits;
-  if (digits.length >= 10) return `91${digits.slice(-10)}`;
-  return '';
 }
 
 async function loadImageDataUrl(
@@ -57,10 +50,10 @@ async function loadImageDataUrl(
 
 export default function Receipt() {
   const { id } = useParams<{ id: string }>();
-  const autoDownloadedRef = useRef(false);
+  const autoPdfTriggered = useRef(false);
   const [receipt, setReceipt] = useState<any>(null);
   const [logoAvailable, setLogoAvailable] = useState(true);
-  const [signImgAvailable, setSignImgAvailable] = useState(true);
+  const [principalSignAvailable, setPrincipalSignAvailable] = useState(true);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [shareNote, setShareNote] = useState('');
   const [err, setErr] = useState('');
@@ -82,94 +75,69 @@ export default function Receipt() {
     })();
   }, [id]);
 
-  // Auto-download PDF when parent opens WhatsApp link (?pdf=1)
+  // Auto-download PDF if parent opened ?pdf=1 link from WhatsApp
   useEffect(() => {
-    if (!receipt || autoDownloadedRef.current) return;
+    if (!receipt || autoPdfTriggered.current) return;
     const params = new URLSearchParams(window.location.search);
     if (params.get('pdf') === '1') {
-      autoDownloadedRef.current = true;
+      autoPdfTriggered.current = true;
       handleDownloadPdf();
     }
   }, [receipt]);
 
   if (err) return <p className="err">{err}</p>;
-  if (!receipt) return <p>Loading…</p>;
+  if (!receipt) return <p>Loading receipt…</p>;
+
+  const student = receipt.student || {};
+  const allocs: any[] = receipt.allocations || [];
+  const remainingDue = Number(receipt.remaining_due || 0);
+  const hasRemainingDue = remainingDue > 0.009;
+
+  const uniqueStudentIds = Array.from(new Set(allocs.map((a) => a.student_id).filter(Boolean)));
+  const isFamilyReceipt = uniqueStudentIds.length > 1;
 
   const when = new Date(receipt.paid_at).toLocaleString('en-IN', {
     timeZone: 'Asia/Kolkata',
   });
-  const allocs: any[] = receipt.allocations || [];
-  const collectorName = receipt.collector_name || 'Cashier';
-
-  // Collect distinct students on this receipt (supports single student & combined siblings)
-  const studentMap = new Map<
-    string,
-    { name: string; classLine: string; admissionNo: string }
-  >();
-  if (receipt.student?.id) {
-    studentMap.set(receipt.student.id, {
-      name: receipt.student.name,
-      classLine: `${receipt.student.class_name || ''} ${receipt.student.section || ''}`.trim(),
-      admissionNo: receipt.student.admission_no || '',
-    });
-  }
-  for (const a of allocs) {
-    if (a.student_id && !studentMap.has(a.student_id)) {
-      studentMap.set(a.student_id, {
-        name: a.student_name,
-        classLine: `${a.class_name || ''} ${a.section || ''}`.trim(),
-        admissionNo: a.admission_no || '',
-      });
-    }
-  }
-  const studentList = Array.from(studentMap.values());
-  const isMultiStudent = studentList.length > 1;
-  const primaryStudent = studentList[0] || {
-    name: 'Student',
-    classLine: '',
-    admissionNo: '',
-  };
-
-  const fullAddress = [receipt.student?.address, receipt.student?.area]
-    .filter(Boolean)
-    .join(', ');
-  const safeFileName = `${receipt.receipt_no}_${primaryStudent.name.replace(
-    /[^a-zA-Z0-9_-]+/g,
-    '_'
-  )}.pdf`;
+  const studentName = student.name || 'Student';
+  const admNo = student.admission_no || '';
+  const classLine = `${student.class_name || ''} ${student.section || ''}`.trim();
+  const fullAddress = [student.address, student.area].filter(Boolean).join(', ');
+  const collectorName = receipt.collector_name || 'Authorized Cashier';
+  const safeFileName = `${receipt.receipt_no}_${studentName.replace(/[^a-zA-Z0-9_-]+/g, '_')}.pdf`;
 
   const origin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://adarsh-school-erp-3x2q.vercel.app';
-  const publicPdfLink = `${origin}/receipt/${receipt.id}?pdf=1`;
+    typeof window !== 'undefined'
+      ? window.location.origin
+      : 'https://adarsh-school-erp-3x2q.vercel.app';
+  const pdfLink = `${origin}/receipt/${receipt.id}?pdf=1`;
 
   const waText = [
     `*ADARSH AVASIYA SCHOOL*`,
     `Laukahi, Madhubani (Bihar) - 847108`,
-    ``,
-    `फीस रसीद / *Official Fee Receipt*`,
-    `Receipt No: *${receipt.receipt_no}*`,
-    `Date & Time: ${when}`,
-    ...studentList.map((st, idx) =>
-      isMultiStudent
-        ? `Student ${idx + 1}: *${st.name}* (Class: ${st.classLine} · Adm #${st.admissionNo})`
-        : `Student: *${st.name}* (Class: ${st.classLine} · Adm #${st.admissionNo})`
-    ),
-    ...allocs.map(
-      (a) =>
-        `• ${isMultiStudent ? `${a.student_name} · ` : ''}${a.fee_head_name}${
-          a.period ? ` (${monthLabel(a.period)})` : ''
-        }: ${inr(a.amount)}`
-    ),
-    `*Total Received: ${inr(receipt.amount)}* (${String(receipt.payment_mode).toUpperCase()})`,
-    `Digitally Signed by: ${collectorName} (${when})`,
+    `*Fee Receipt*`,
+    `Receipt No: *${receipt.receipt_no}* | Date: ${when}`,
+    `Student: *${studentName}*${classLine ? ` | Class: ${classLine}` : ''} | Adm No: ${admNo}`,
+    student.guardian_name
+      ? `Parent: ${student.guardian_name}${student.phone ? ` | Mobile: ${student.phone}` : ''}`
+      : '',
+    ...allocs.map((a) => {
+      const prefix = isFamilyReceipt && a.student_name ? `${a.student_name} - ` : '';
+      return `• ${prefix}${a.fee_head_name}${
+        a.period ? ` (${monthLabel(a.period)})` : ''
+      }: ${inr(a.amount)}`;
+    }),
+    `*Total Received: ${inr(receipt.amount)}* (${String(receipt.payment_mode || '').toUpperCase()})`,
+    hasRemainingDue ? `*Remaining Dues (Balance Due): ${inr(remainingDue)}*` : '',
     receipt.notes ? `Note: ${receipt.notes}` : '',
     ``,
-    `Download PDF Receipt: ${publicPdfLink}`,
+    `Download Official PDF Receipt:`,
+    pdfLink,
   ]
-    .filter(Boolean)
+    .filter((line, idx, arr) => line !== '' || (arr[idx - 1] !== '' && idx < arr.length - 1))
     .join('\n');
 
-  const waPhone = formatWhatsAppPhone(receipt.student?.phone);
+  const waPhone = formatWhatsAppPhone(student.phone);
   const waUrl = waPhone
     ? `https://wa.me/${waPhone}?text=${encodeURIComponent(waText)}`
     : `https://wa.me/?text=${encodeURIComponent(waText)}`;
@@ -181,26 +149,24 @@ export default function Receipt() {
     const contentW = pageW - margin * 2;
     let y = 16;
 
-    // Centered Logo
+    // School Logo
     const logo = await loadImageDataUrl('/logo.png');
     if (logo) {
-      const maxH = 18;
-      const ratio = logo.width / logo.height || 1;
-      const drawH = maxH;
-      const drawW = Math.min(40, drawH * ratio);
+      const drawH = 16;
+      const drawW = Math.min(36, drawH * (logo.width / logo.height || 1));
       doc.addImage(logo.dataUrl, 'PNG', (pageW - drawW) / 2, y, drawW, drawH);
       y += drawH + 4;
     }
 
-    // Centered School Header & Address
+    // Header
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(17);
+    doc.setFontSize(16);
     doc.setTextColor(15, 23, 42);
     doc.text('ADARSH AVASIYA SCHOOL', pageW / 2, y + 4, { align: 'center' });
-    y += 9;
+    y += 8.5;
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(10);
+    doc.setFontSize(9.5);
     doc.setTextColor(71, 85, 105);
     doc.text('Laukahi, Madhubani (Bihar) - 847108', pageW / 2, y + 2, { align: 'center' });
     y += 6;
@@ -209,15 +175,15 @@ export default function Receipt() {
     doc.setFontSize(11);
     doc.setTextColor(30, 58, 95);
     doc.text('Fee Receipt', pageW / 2, y + 2, { align: 'center' });
-    y += 6;
+    y += 7;
 
     doc.setDrawColor(226, 232, 240);
     doc.line(margin, y, pageW - margin, y);
-    y += 7;
+    y += 6.5;
 
-    // Receipt No & Date/Time
+    // Receipt No & Date
     doc.setFontSize(10);
-    doc.setTextColor(30, 41, 59);
+    doc.setTextColor(15, 23, 42);
     doc.setFont('helvetica', 'normal');
     doc.text('Receipt No: ', margin, y);
     doc.setFont('helvetica', 'bold');
@@ -227,23 +193,19 @@ export default function Receipt() {
     doc.text(`Date: ${when}`, pageW - margin, y, { align: 'right' });
     y += 7;
 
-    // Student(s) & Parent Info Box
-    const boxLines: string[] = studentList.map((st, idx) =>
-      isMultiStudent
-        ? `Student ${idx + 1}: ${st.name}   |   Class: ${st.classLine || '-'}   |   Adm No: ${st.admissionNo}`
-        : `Student: ${st.name}   |   Class: ${st.classLine || '-'}   |   Adm No: ${st.admissionNo}`
-    );
-    if (receipt.student?.guardian_name) {
-      boxLines.push(`Parent / Guardian: ${receipt.student.guardian_name}`);
-    }
-    if (receipt.student?.phone) {
-      boxLines.push(`Mobile: ${receipt.student.phone}`);
+    // Student Box
+    const boxLines: string[] = [
+      `Student: ${studentName}   |   Class: ${classLine || '-'}   |   Adm No: ${admNo}`,
+    ];
+    if (student.guardian_name || student.phone) {
+      boxLines.push(
+        `Parent / Guardian: ${student.guardian_name || '-'}   |   Mobile: ${student.phone || '-'}`
+      );
     }
     if (fullAddress) {
       boxLines.push(`Address: ${fullAddress}`);
     }
-
-    const boxH = boxLines.length * 6 + 6;
+    const boxH = boxLines.length * 5.8 + 6;
     doc.setFillColor(248, 250, 252);
     doc.roundedRect(margin, y, contentW, boxH, 2, 2, 'F');
 
@@ -251,7 +213,7 @@ export default function Receipt() {
     doc.setFontSize(9.5);
     doc.setTextColor(30, 41, 59);
     boxLines.forEach((line, idx) => {
-      doc.setFont('helvetica', idx < studentList.length ? 'bold' : 'normal');
+      doc.setFont('helvetica', idx === 0 ? 'bold' : 'normal');
       const wrapped = doc.splitTextToSize(line, contentW - 8);
       doc.text(wrapped, margin + 4, boxY);
       boxY += wrapped.length * 5.5;
@@ -265,11 +227,11 @@ export default function Receipt() {
     doc.setFontSize(9.5);
     doc.setTextColor(15, 23, 42);
     doc.text('Fee Head', margin + 3, y + 5.5);
-    doc.text('Month', margin + 96, y + 5.5);
+    doc.text('Month', margin + 92, y + 5.5);
     doc.text('Amount', pageW - margin - 3, y + 5.5, { align: 'right' });
     y += 8;
 
-    // Table Rows
+    // Fee Rows
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
     allocs.forEach((a) => {
@@ -280,16 +242,17 @@ export default function Receipt() {
       doc.setDrawColor(241, 245, 249);
       doc.line(margin, y + 7.5, pageW - margin, y + 7.5);
       doc.setTextColor(30, 41, 59);
-      const label = isMultiStudent
-        ? `${a.student_name} - ${a.fee_head_name}`
-        : String(a.fee_head_name || 'Fee');
+      const label =
+        isFamilyReceipt && a.student_name
+          ? `${a.student_name} (${a.class_name || ''}) - ${a.fee_head_name}`
+          : String(a.fee_head_name || 'Fee');
       doc.text(label, margin + 3, y + 5.2);
-      doc.text(a.period ? monthLabel(a.period) : '-', margin + 96, y + 5.2);
+      doc.text(a.period ? monthLabel(a.period) : '-', margin + 92, y + 5.2);
       doc.text(pdfCurrency(a.amount), pageW - margin - 3, y + 5.2, { align: 'right' });
       y += 8;
     });
 
-    // Total Row
+    // Total Received Row
     doc.setFillColor(248, 250, 252);
     doc.rect(margin, y, contentW, 9, 'F');
     doc.setFont('helvetica', 'bold');
@@ -297,14 +260,28 @@ export default function Receipt() {
     doc.setTextColor(15, 23, 42);
     doc.text('Total Received', margin + 3, y + 6);
     doc.text(pdfCurrency(receipt.amount), pageW - margin - 3, y + 6, { align: 'right' });
-    y += 14;
+    y += 9;
+
+    // Remaining Dues Row (Rendered ONLY if remainingDue > 0)
+    if (hasRemainingDue) {
+      doc.setFillColor(254, 242, 242);
+      doc.rect(margin, y, contentW, 9, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(185, 28, 28);
+      doc.text('Remaining Dues (Balance Due)', margin + 3, y + 6);
+      doc.text(pdfCurrency(remainingDue), pageW - margin - 3, y + 6, { align: 'right' });
+      y += 9;
+    }
+
+    y += 6;
 
     // Payment Mode & Notes
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
     doc.setTextColor(51, 65, 85);
     doc.text(
-      `Payment Mode: ${String(receipt.payment_mode).toUpperCase()}${
+      `Mode: ${String(receipt.payment_mode || '').toUpperCase()}${
         receipt.reference ? ` (Ref: ${receipt.reference})` : ''
       }`,
       margin,
@@ -319,69 +296,65 @@ export default function Receipt() {
       y += noteLines.length * 5 + 3;
     }
 
-    y += 4;
+    y += 5;
 
-    // Digital Signature Stamps (Cashier / Collector + Principal)
-    const stampW = (contentW - 8) / 2;
-    const stampH = 26;
-    const leftX = margin;
-    const rightX = margin + stampW + 8;
+    // Two Digital Signature Boxes (Cashier + Principal)
+    const boxGap = 6;
+    const sigBoxW = (contentW - boxGap) / 2;
+    const sigBoxH = 26;
 
-    // Left Stamp: Cashier / Collector Digital Sign
-    doc.setDrawColor(22, 163, 74);
+    // Left Box: Digitally Signed by Cashier
     doc.setFillColor(240, 253, 244);
-    doc.roundedRect(leftX, y, stampW, stampH, 2, 2, 'FD');
+    doc.setDrawColor(34, 197, 94);
+    doc.roundedRect(margin, y, sigBoxW, sigBoxH, 2, 2, 'FD');
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
+    doc.setFontSize(8.5);
     doc.setTextColor(21, 128, 61);
-    doc.text('DIGITALLY SIGNED BY CASHIER', leftX + 4, y + 5.5);
+    doc.text('DIGITALLY SIGNED BY CASHIER', margin + 3.5, y + 5.5);
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.5);
+    doc.setFontSize(8.5);
     doc.setTextColor(15, 23, 42);
-    doc.text(`Collector: ${collectorName}`, leftX + 4, y + 11.5);
+    doc.text(`Collector: ${collectorName}`, margin + 3.5, y + 10.5);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(51, 65, 85);
-    doc.text(`Date & Time: ${when} (IST)`, leftX + 4, y + 17);
-    doc.text(`Verified Receipt: ${receipt.receipt_no}`, leftX + 4, y + 22);
+    doc.text(`Date & Time: ${when} (IST)`, margin + 3.5, y + 15.5);
+    doc.text(`Receipt Ref: ${receipt.receipt_no}`, margin + 3.5, y + 20.5);
 
-    // Right Stamp: Principal / Authorized Signatory
-    doc.setDrawColor(30, 58, 95);
+    // Right Box: Principal / Authorized Sign
+    const rightX = margin + sigBoxW + boxGap;
     doc.setFillColor(248, 250, 252);
-    doc.roundedRect(rightX, y, stampW, stampH, 2, 2, 'FD');
+    doc.setDrawColor(59, 130, 246);
+    doc.roundedRect(rightX, y, sigBoxW, sigBoxH, 2, 2, 'FD');
 
-    const signImg = await loadImageDataUrl('/principal-sign.png');
-    if (signImg) {
-      const sH = 9;
-      const sRatio = signImg.width / signImg.height || 2.5;
-      const sW = Math.min(28, sH * sRatio);
-      doc.addImage(signImg.dataUrl, 'PNG', rightX + stampW - sW - 4, y + 3, sW, sH);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(29, 78, 216);
+    doc.text('PRINCIPAL / AUTHORIZED SIGN', rightX + 3.5, y + 5.5);
+
+    const pSign = await loadImageDataUrl('/principal-sign.png');
+    if (pSign) {
+      doc.addImage(pSign.dataUrl, 'PNG', rightX + sigBoxW - 28, y + 7, 24, 10);
     }
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(30, 58, 138);
-    doc.text('PRINCIPAL / AUTHORIZED SIGN', rightX + 4, y + 5.5);
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
+    doc.setFontSize(8.5);
     doc.setTextColor(15, 23, 42);
-    doc.text('Adarsh Avasiya School', rightX + 4, y + 11.5);
+    doc.text('Adarsh Avasiya School', rightX + 3.5, y + 10.5);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(51, 65, 85);
-    doc.text('Laukahi, Madhubani (Bihar)', rightX + 4, y + 17);
-    doc.text(`Timestamp: ${when}`, rightX + 4, y + 22);
+    doc.text('Laukahi, Madhubani (Bihar)', rightX + 3.5, y + 15.5);
+    doc.text(`Timestamp: ${when}`, rightX + 3.5, y + 20.5);
 
-    y += stampH + 6;
+    y += sigBoxH + 6;
 
-    // Outer Receipt Border
+    // Outer Border
     doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.4);
     doc.rect(margin - 4, 12, contentW + 8, y - 10);
 
     return doc;
@@ -420,7 +393,7 @@ export default function Receipt() {
 
       doc.save(safeFileName);
       setShareNote(
-        `PDF "${safeFileName}" downloaded — attach it or send the direct PDF link in the WhatsApp chat that just opened.`
+        `PDF "${safeFileName}" downloaded — attach it or send the auto-download PDF link in the WhatsApp chat that opened.`
       );
       window.open(waUrl, '_blank', 'noopener,noreferrer');
     } catch (e: any) {
@@ -497,7 +470,6 @@ export default function Receipt() {
             textAlign: 'center',
             marginBottom: 2,
             fontSize: 22,
-            letterSpacing: 0.5,
             textTransform: 'uppercase',
           }}
         >
@@ -517,7 +489,10 @@ export default function Receipt() {
           Fee Receipt
         </p>
 
-        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+        <div
+          className="row"
+          style={{ justifyContent: 'space-between', marginBottom: 10, fontSize: 14 }}
+        >
           <span>
             Receipt No: <strong>{receipt.receipt_no}</strong>
           </span>
@@ -534,21 +509,18 @@ export default function Receipt() {
             lineHeight: 1.65,
           }}
         >
-          {studentList.map((st, idx) => (
-            <div key={idx}>
-              <strong>{isMultiStudent ? `Student ${idx + 1}:` : 'Student:'}</strong>{' '}
-              <strong>{st.name}</strong> · Class: <strong>{st.classLine || '—'}</strong> · Adm No:{' '}
-              <strong>{st.admissionNo}</strong>
-            </div>
-          ))}
-          {receipt.student?.guardian_name && (
+          <div>
+            <strong>Student:</strong> <strong>{student.name}</strong> · Class:{' '}
+            <strong>{classLine || '—'}</strong> · Adm No: <strong>{student.admission_no}</strong>
+          </div>
+          {student.guardian_name && (
             <div>
-              <strong>Parent / Guardian:</strong> {receipt.student.guardian_name}
+              <strong>Parent / Guardian:</strong> {student.guardian_name}
             </div>
           )}
-          {receipt.student?.phone && (
+          {student.phone && (
             <div>
-              <strong>Mobile:</strong> {receipt.student.phone}
+              <strong>Mobile:</strong> {student.phone}
             </div>
           )}
           {fullAddress && (
@@ -570,8 +542,9 @@ export default function Receipt() {
             {allocs.map((a, i) => (
               <tr key={i}>
                 <td>
-                  {isMultiStudent ? `${a.student_name} — ` : ''}
-                  {a.fee_head_name}
+                  {isFamilyReceipt && a.student_name
+                    ? `${a.student_name} (${a.class_name || ''}) — ${a.fee_head_name}`
+                    : a.fee_head_name}
                 </td>
                 <td>{a.period ? monthLabel(a.period) : ''}</td>
                 <td className="right">{inr(a.amount)}</td>
@@ -585,39 +558,51 @@ export default function Receipt() {
                 <strong>{inr(receipt.amount)}</strong>
               </td>
             </tr>
+            {hasRemainingDue && (
+              <tr style={{ background: '#fef2f2' }}>
+                <td colSpan={2}>
+                  <strong style={{ color: '#b91c1c' }}>
+                    Remaining Dues (Balance Due)
+                  </strong>
+                </td>
+                <td className="right">
+                  <strong style={{ color: '#b91c1c' }}>{inr(remainingDue)}</strong>
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
 
         <p style={{ marginTop: 10 }}>
-          Mode: <strong>{String(receipt.payment_mode).toUpperCase()}</strong>
+          Mode: <strong>{String(receipt.payment_mode || '').toUpperCase()}</strong>
           {receipt.reference ? ` (${receipt.reference})` : ''}
         </p>
         {receipt.notes && <p className="muted">Note: {receipt.notes}</p>}
 
-        {/* Digital Signature Stamps (Cashier + Principal with Timestamp) */}
+        {/* Two Digital Signature Stamps */}
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-            gap: 12,
-            marginTop: 18,
+            gridTemplateColumns: '1fr 1fr',
+            gap: 10,
+            marginTop: 16,
           }}
         >
           <div
             style={{
               padding: '10px 12px',
-              borderRadius: 6,
-              border: '1.5px solid #16a34a',
+              borderRadius: 8,
+              border: '1.5px solid #22c55e',
               background: '#f0fdf4',
-              fontSize: 12,
+              fontSize: 12.5,
               lineHeight: 1.5,
             }}
           >
-            <div style={{ fontWeight: 700, color: '#15803d', letterSpacing: 0.3 }}>
+            <div style={{ fontWeight: 700, color: '#15803d', marginBottom: 2 }}>
               ✓ DIGITALLY SIGNED BY CASHIER
             </div>
-            <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 13 }}>
-              Collector: {collectorName}
+            <div>
+              <strong>Collector: {collectorName}</strong>
             </div>
             <div style={{ color: '#334155' }}>Date &amp; Time: {when} (IST)</div>
             <div style={{ color: '#475569' }}>Receipt Ref: {receipt.receipt_no}</div>
@@ -626,32 +611,32 @@ export default function Receipt() {
           <div
             style={{
               padding: '10px 12px',
-              borderRadius: 6,
-              border: '1.5px solid #1e3a8a',
+              borderRadius: 8,
+              border: '1.5px solid #3b82f6',
               background: '#f8fafc',
-              fontSize: 12,
+              fontSize: 12.5,
               lineHeight: 1.5,
               position: 'relative',
             }}
           >
-            {signImgAvailable && (
+            <div style={{ fontWeight: 700, color: '#1d4ed8', marginBottom: 2 }}>
+              ✓ PRINCIPAL / AUTHORIZED SIGN
+            </div>
+            {principalSignAvailable && (
               <img
                 src="/principal-sign.png"
-                alt="Principal Signature"
-                onError={() => setSignImgAvailable(false)}
+                alt="Principal Sign"
+                onError={() => setPrincipalSignAvailable(false)}
                 style={{
-                  maxHeight: 32,
+                  maxHeight: 28,
                   width: 'auto',
-                  float: 'right',
-                  marginLeft: 6,
+                  display: 'block',
+                  margin: '2px 0',
                 }}
               />
             )}
-            <div style={{ fontWeight: 700, color: '#1e3a8a', letterSpacing: 0.3 }}>
-              ✓ PRINCIPAL / AUTHORIZED SIGN
-            </div>
-            <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 13 }}>
-              Adarsh Avasiya School
+            <div>
+              <strong>Adarsh Avasiya School</strong>
             </div>
             <div style={{ color: '#334155' }}>Laukahi, Madhubani (Bihar)</div>
             <div style={{ color: '#475569' }}>Timestamp: {when}</div>
