@@ -347,7 +347,7 @@ export default function PublicDuesSlipPage() {
               )}
               {SCHOOL_UPI_ID && (
                 <div style={{ fontSize: 13.5, fontWeight: 700, color: '#1e3a8a', marginBottom: 4 }}>
-                  School UPI ID: {8797147501@ybl}
+                  School UPI ID: {SCHOOL_UPI_ID}
                 </div>
               )}
               <div style={{ fontSize: 13, color: '#334155' }}>

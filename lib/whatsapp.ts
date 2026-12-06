@@ -3,7 +3,7 @@ import { inr, monthLabel } from '@/lib/format';
 export type WhatsAppLang = 'bilingual' | 'hindi' | 'english';
 
 // Enter your school UPI ID here (e.g. '8292493246@ybl') to enable direct 1-tap UPI app payment
-export const SCHOOL_UPI_ID = '';
+export const SCHOOL_UPI_ID = '8797147501@ybl';
 
 export function formatWhatsAppPhone(rawPhone?: string | null): string {
   if (!rawPhone) return '';
