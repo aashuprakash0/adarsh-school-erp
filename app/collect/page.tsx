@@ -1,14 +1,14 @@
 'use client';
-import {
-  buildFamilyDuesWhatsAppUrl,
-  buildSingleDuesWhatsAppUrl,
-  type WhatsAppLang,
-} from '@/lib/whatsapp';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { inr, monthLabel, todayIST } from '@/lib/format';
+import {
+  buildFamilyDuesWhatsAppUrl,
+  buildSingleDuesWhatsAppUrl,
+  type WhatsAppLang,
+} from '@/lib/whatsapp';
 
 type ExtraFeeItem = {
   key: string;
@@ -43,22 +43,6 @@ function formatDateIST(iso: string) {
     month: 'short',
     year: 'numeric',
   });
-}
-
-function formatWhatsAppPhone(rawPhone?: string | null): string {
-  if (!rawPhone) return '';
-  const digits = String(rawPhone).replace(/\D/g, '');
-  if (digits.length === 12 && digits.startsWith('91')) return digits;
-  if (digits.length >= 10) return `91${digits.slice(-10)}`;
-  return '';
-}
-
-function buildWhatsAppUrl(phone: string | null | undefined, message: string): string {
-  const waPhone = formatWhatsAppPhone(phone);
-  const encoded = encodeURIComponent(message);
-  return waPhone
-    ? `https://wa.me/${waPhone}?text=${encoded}`
-    : `https://wa.me/?text=${encoded}`;
 }
 
 function getAcademicMonths(startDate: string, endDate: string): string[] {
@@ -103,6 +87,7 @@ export default function Collect() {
   const [accounts, setAccounts] = useState<any[]>([]);
   const [years, setYears] = useState<any[]>([]);
   const [yearId, setYearId] = useState<string>('');
+  const [waLang, setWaLang] = useState<WhatsAppLang>('bilingual');
   const [filter, setFilter] = useState<'all' | 'back' | 'due' | 'paid' | 'upcoming'>('all');
 
   // Month selection, extra fees & on-the-spot concession state
@@ -475,81 +460,68 @@ export default function Collect() {
     return { billed, paid, back, out };
   }, [familyCharges, monthStart]);
 
-  // WhatsApp Dues Reminder Links (Directory Row, Active Student Ledger, & Combined Siblings)
+  // Bilingual / Hindi / English WhatsApp Dues Reminder Links with QR Dues Slip URL
   function getDirectoryWhatsAppUrl(s: any, dueAmt: number) {
     const backAmt = backDueByStudent[s.id] || 0;
     const curAmt = Math.max(0, dueAmt - backAmt);
-    const clsLine = `${s.classes?.name || ''} ${s.section || ''}`.trim();
-    const lines = [
-      `*ADARSH AVASIYA SCHOOL*`,
-      `Laukahi, Madhubani (Bihar) - 847108`,
-      ``,
-      `Dear ${s.guardian_name || 'Parent'},`,
-      `Fee dues reminder for *${s.name}* (Adm #${s.admission_no}${clsLine ? ` · Class: ${clsLine}` : ''}):`,
-      backAmt > 0 ? `• Back Dues (before ${currentMonthText}): ${inr(backAmt)}` : '',
-      curAmt > 0 ? `• Current Month (${currentMonthText}): ${inr(curAmt)}` : '',
-      `*Total Payable Till ${currentMonthText}: ${inr(dueAmt)}*`,
-      ``,
-      `Kindly clear the pending school fees at the earliest.`,
-      `Thank you.`,
-    ].filter((line, idx, arr) => line !== '' || (arr[idx - 1] !== '' && idx < arr.length - 1));
-
-    return buildWhatsAppUrl(s.phone, lines.join('\n'));
+    return buildSingleDuesWhatsAppUrl({
+      studentId: s.id,
+      studentName: s.name,
+      admissionNo: s.admission_no,
+      classLine: `${s.classes?.name || ''} ${s.section || ''}`.trim(),
+      guardianName: s.guardian_name,
+      phone: s.phone,
+      currentMonthText,
+      totalDue: dueAmt,
+      backDues: backAmt,
+      currentMonthDue: curAmt,
+      lang: waLang,
+    });
   }
 
   const studentDuesWhatsAppUrl = useMemo(() => {
     if (!student || outstanding <= 0) return '';
-    const clsLine = `${student.classes?.name || ''} ${student.section || ''}`.trim();
-    const itemLines = dueUnpaid.slice(0, 10).map(
-      (c) => `• ${monthLabel(c.period)} (${heads[c.fee_head_id] || 'Fee'}): ${inr(c.balance)}`
-    );
-    if (dueUnpaid.length > 10) {
-      itemLines.push(`• ...and ${dueUnpaid.length - 10} more item(s)`);
-    }
-    const lines = [
-      `*ADARSH AVASIYA SCHOOL*`,
-      `Laukahi, Madhubani (Bihar) - 847108`,
-      ``,
-      `Dear ${student.guardian_name || 'Parent'},`,
-      `Fee dues statement for *${student.name}* (Adm #${student.admission_no}${clsLine ? ` · Class: ${clsLine}` : ''}):`,
-      ...itemLines,
-      backDues > 0 ? `Back Dues: ${inr(backDues)}` : '',
-      `*Total Payable Till ${currentMonthText}: ${inr(outstanding)}*`,
-      ``,
-      `Kindly deposit the dues at the school counter or via UPI.`,
-      `Thank you.`,
-    ].filter((line, idx, arr) => line !== '' || (arr[idx - 1] !== '' && idx < arr.length - 1));
-
-    return buildWhatsAppUrl(student.phone, lines.join('\n'));
-  }, [student, outstanding, dueUnpaid, heads, backDues, currentMonthText]);
+    return buildSingleDuesWhatsAppUrl({
+      studentId: student.id,
+      studentName: student.name,
+      admissionNo: student.admission_no,
+      classLine: `${student.classes?.name || ''} ${student.section || ''}`.trim(),
+      guardianName: student.guardian_name,
+      phone: student.phone,
+      currentMonthText,
+      totalDue: outstanding,
+      items: dueUnpaid.map((c) => ({
+        period: c.period,
+        headName: heads[c.fee_head_id] || 'Fee',
+        balance: Number(c.balance),
+      })),
+      lang: waLang,
+    });
+  }, [student, outstanding, dueUnpaid, heads, currentMonthText, waLang]);
 
   const familyDuesWhatsAppUrl = useMemo(() => {
     if (!student || siblings.length <= 1 || familyTotals.out <= 0) return '';
-    const sibLines = siblings
-      .map((sib) => {
-        const sibDue = familyCharges
-          .filter((c) => c.student_id === sib.id && c.period <= monthStart && Number(c.balance) > 0)
-          .reduce((a, c) => a + Number(c.balance), 0);
-        if (sibDue <= 0) return '';
-        return `• *${sib.name}* (${sib.class_name} ${sib.section || ''}) — Due: *${inr(sibDue)}*`;
-      })
-      .filter(Boolean);
-
-    const lines = [
-      `*ADARSH AVASIYA SCHOOL*`,
-      `Laukahi, Madhubani (Bihar) - 847108`,
-      ``,
-      `Dear ${student.guardian_name || 'Parent'},`,
-      `Combined family fee dues reminder up to *${currentMonthText}*:`,
-      ...sibLines,
-      `*Total Family Payable: ${inr(familyTotals.out)}*`,
-      ``,
-      `Kindly clear the pending dues at the earliest.`,
-      `Thank you.`,
-    ];
-
-    return buildWhatsAppUrl(student.phone, lines.join('\n'));
-  }, [student, siblings, familyCharges, familyTotals.out, monthStart, currentMonthText]);
+    return buildFamilyDuesWhatsAppUrl({
+      primaryStudentId: student.id,
+      guardianName: student.guardian_name,
+      phone: student.phone,
+      currentMonthText,
+      totalFamilyDue: familyTotals.out,
+      children: siblings.map((sib) => ({
+        name: sib.name,
+        classLine: `${sib.class_name} ${sib.section || ''}`.trim(),
+        due: familyCharges
+          .filter(
+            (c) =>
+              c.student_id === sib.id &&
+              c.period <= monthStart &&
+              Number(c.balance) > 0
+          )
+          .reduce((a, c) => a + Number(c.balance), 0),
+      })),
+      lang: waLang,
+    });
+  }, [student, siblings, familyCharges, familyTotals.out, monthStart, currentMonthText, waLang]);
 
   const siblingMap = useMemo(
     () => Object.fromEntries(siblings.map((s) => [s.id, s])),
@@ -891,7 +863,19 @@ export default function Collect() {
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+              <span className="muted">WhatsApp Msg:</span>
+              <select
+                value={waLang}
+                onChange={(e) => setWaLang(e.target.value as WhatsAppLang)}
+              >
+                <option value="bilingual">English + हिंदी</option>
+                <option value="hindi">हिंदी Only</option>
+                <option value="english">English Only</option>
+              </select>
+            </label>
+
             {years.length > 0 && (
               <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
                 <span className="muted">Academic year:</span>
@@ -1122,8 +1106,8 @@ export default function Collect() {
                                 rel="noreferrer"
                                 title={
                                   s.phone
-                                    ? `Forward dues message to ${s.phone} on WhatsApp`
-                                    : 'Forward dues message on WhatsApp'
+                                    ? `Forward dues message with QR link to ${s.phone} on WhatsApp`
+                                    : 'Forward dues message with QR link on WhatsApp'
                                 }
                                 style={{
                                   display: 'inline-block',

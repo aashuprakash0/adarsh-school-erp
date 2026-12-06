@@ -21,9 +21,13 @@ export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const onLogin = pathname.startsWith('/login');
   const isPublicReceipt = pathname.startsWith('/receipt');
-  const isPublicAsset = pathname === '/logo.png';
+  const isPublicDues = pathname.startsWith('/dues');
+  const isPublicAsset =
+    pathname === '/logo.png' ||
+    pathname === '/qr.png' ||
+    pathname === '/principal-sign.png';
 
-  if (!user && !onLogin && !isPublicReceipt && !isPublicAsset) {
+  if (!user && !onLogin && !isPublicReceipt && !isPublicDues && !isPublicAsset) {
     const url = request.nextUrl.clone();
     url.pathname = '/login';
     return NextResponse.redirect(url);
@@ -37,5 +41,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|logo.png).*)'],
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|logo.png|qr.png|principal-sign.png).*)'],
 };
