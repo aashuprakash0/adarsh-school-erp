@@ -5,6 +5,22 @@ import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 import { inr, monthLabel, todayIST } from '@/lib/format';
 
+function formatWhatsAppPhone(rawPhone?: string | null): string {
+  if (!rawPhone) return '';
+  const digits = String(rawPhone).replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) return digits;
+  if (digits.length >= 10) return `91${digits.slice(-10)}`;
+  return '';
+}
+
+function buildWhatsAppUrl(phone: string | null | undefined, message: string): string {
+  const waPhone = formatWhatsAppPhone(phone);
+  const encoded = encodeURIComponent(message);
+  return waPhone
+    ? `https://wa.me/${waPhone}?text=${encoded}`
+    : `https://wa.me/?text=${encoded}`;
+}
+
 export default function ClassStudentsPage() {
   const { id } = useParams<{ id: string }>();
   const searchParams = useSearchParams();
@@ -95,7 +111,7 @@ export default function ClassStudentsPage() {
   const enrichedStudents = useMemo(() => {
     return students.map((s) => {
       const stCharges = charges.filter((c) => c.student_id === s.id);
-      const dueTillCurrent = stCharges.filter((c) => c.due_date <= today);
+      const dueTillCurrent = stCharges.filter((c) => c.period <= monthStart);
 
       const billedTillMonth = dueTillCurrent.reduce((a, c) => a + Number(c.net_amount), 0);
       const paidTillMonth = dueTillCurrent.reduce((a, c) => a + Number(c.paid), 0);
@@ -116,7 +132,7 @@ export default function ClassStudentsPage() {
         totalDueTillMonth,
       };
     });
-  }, [students, charges, today, monthStart]);
+  }, [students, charges, monthStart]);
 
   const filteredStudents = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -126,6 +142,7 @@ export default function ClassStudentsPage() {
       return (
         String(s.name || '').toLowerCase().includes(q) ||
         String(s.admission_no || '').toLowerCase().includes(q) ||
+        String(s.roll_no || '').toLowerCase().includes(q) ||
         String(s.guardian_name || '').toLowerCase().includes(q) ||
         String(s.phone || '').toLowerCase().includes(q) ||
         String(s.area || '').toLowerCase().includes(q)
@@ -145,6 +162,25 @@ export default function ClassStudentsPage() {
       { billed: 0, paid: 0, back: 0, due: 0 }
     );
   }, [enrichedStudents]);
+
+  function getStudentDuesWhatsAppUrl(s: any) {
+    const clsLine = `${cls?.name || ''} ${s.section || ''}`.trim();
+    const lines = [
+      `*ADARSH AVASIYA SCHOOL*`,
+      `Laukahi, Madhubani (Bihar) - 847108`,
+      ``,
+      `Dear ${s.guardian_name || 'Parent'},`,
+      `Fee dues reminder for *${s.name}* (Adm #${s.admission_no}${clsLine ? ` · Class: ${clsLine}` : ''}):`,
+      s.backDues > 0 ? `• Back Dues (before ${currentMonthLabel}): ${inr(s.backDues)}` : '',
+      s.currentMonthDue > 0 ? `• Current Month (${currentMonthLabel}): ${inr(s.currentMonthDue)}` : '',
+      `*Total Payable Till ${currentMonthLabel}: ${inr(s.totalDueTillMonth)}*`,
+      ``,
+      `Kindly clear the pending school fees at the earliest.`,
+      `Thank you.`,
+    ].filter((line, idx, arr) => line !== '' || (arr[idx - 1] !== '' && idx < arr.length - 1));
+
+    return buildWhatsAppUrl(s.phone, lines.join('\n'));
+  }
 
   return (
     <div>
@@ -216,7 +252,7 @@ export default function ClassStudentsPage() {
         >
           <input
             type="text"
-            placeholder="Search student name, adm no, parent, mobile, or area…"
+            placeholder="Search student name, roll no, adm no, parent, mobile, or area…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             style={{ flex: 1, minWidth: 240 }}
@@ -255,7 +291,7 @@ export default function ClassStudentsPage() {
                   <th className="right">Paid</th>
                   <th className="right">Back Dues</th>
                   <th className="right">Due Till {currentMonthLabel}</th>
-                  <th>Action</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -341,22 +377,44 @@ export default function ClassStudentsPage() {
                         )}
                       </td>
                       <td>
-                        <Link
-                          href={collectHref}
-                          style={{
-                            display: 'inline-block',
-                            padding: '6px 12px',
-                            borderRadius: 6,
-                            background: '#1e3a5f',
-                            color: '#ffffff',
-                            fontSize: 13,
-                            fontWeight: 600,
-                            textDecoration: 'none',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          Collect Fee
-                        </Link>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'nowrap' }}>
+                          <Link
+                            href={collectHref}
+                            style={{
+                              display: 'inline-block',
+                              padding: '5px 10px',
+                              borderRadius: 6,
+                              background: '#1e3a5f',
+                              color: '#ffffff',
+                              fontSize: 12,
+                              fontWeight: 600,
+                              textDecoration: 'none',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            Collect Fee
+                          </Link>
+                          {s.totalDueTillMonth > 0 && (
+                            <a
+                              href={getStudentDuesWhatsAppUrl(s)}
+                              target="_blank"
+                              rel="noreferrer"
+                              style={{
+                                display: 'inline-block',
+                                padding: '5px 10px',
+                                borderRadius: 6,
+                                background: '#16a34a',
+                                color: '#ffffff',
+                                fontSize: 12,
+                                fontWeight: 600,
+                                textDecoration: 'none',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              Send Dues
+                            </a>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

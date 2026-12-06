@@ -40,6 +40,22 @@ function formatDateIST(iso: string) {
   });
 }
 
+function formatWhatsAppPhone(rawPhone?: string | null): string {
+  if (!rawPhone) return '';
+  const digits = String(rawPhone).replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) return digits;
+  if (digits.length >= 10) return `91${digits.slice(-10)}`;
+  return '';
+}
+
+function buildWhatsAppUrl(phone: string | null | undefined, message: string): string {
+  const waPhone = formatWhatsAppPhone(phone);
+  const encoded = encodeURIComponent(message);
+  return waPhone
+    ? `https://wa.me/${waPhone}?text=${encoded}`
+    : `https://wa.me/?text=${encoded}`;
+}
+
 function getAcademicMonths(startDate: string, endDate: string): string[] {
   const [sy, sm] = startDate.split('-').map(Number);
   const [ey, em] = endDate.split('-').map(Number);
@@ -65,6 +81,7 @@ export default function Collect() {
   const [classes, setClasses] = useState<any[]>([]);
   const [allStudents, setAllStudents] = useState<any[]>([]);
   const [dueByStudent, setDueByStudent] = useState<Record<string, number>>({});
+  const [backDueByStudent, setBackDueByStudent] = useState<Record<string, number>>({});
   const [selectedClassId, setSelectedClassId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showDirectory, setShowDirectory] = useState<boolean>(true);
@@ -172,22 +189,29 @@ export default function Collect() {
       });
   }, []);
 
-  // Load unpaid dues till today per student for the selected academic year
+  // Load unpaid dues till current month per student for the selected academic year
   useEffect(() => {
     if (!yearId) return;
     const today = todayIST();
+    const curMonth = today.slice(0, 8) + '01';
     supabase
       .from('charge_balances')
-      .select('student_id, balance')
+      .select('student_id, period, balance')
       .eq('academic_year_id', yearId)
-      .lte('due_date', today)
+      .lte('period', curMonth)
       .gt('balance', 0)
       .then(({ data }) => {
         const totals: Record<string, number> = {};
+        const backs: Record<string, number> = {};
         for (const row of data || []) {
-          totals[row.student_id] = (totals[row.student_id] || 0) + Number(row.balance);
+          const bal = Number(row.balance);
+          totals[row.student_id] = (totals[row.student_id] || 0) + bal;
+          if (row.period < curMonth) {
+            backs[row.student_id] = (backs[row.student_id] || 0) + bal;
+          }
         }
         setDueByStudent(totals);
+        setBackDueByStudent(backs);
       });
   }, [yearId]);
 
@@ -270,6 +294,10 @@ export default function Collect() {
     setConcessionAmount('');
     setConcessionReason('');
     setAmountEdited(false);
+
+    if (targetYearId) {
+      await supabase.rpc('ensure_year_bills_generated', { p_year: targetYearId });
+    }
 
     const [{ data: fullStudent }, { data: sibRows }] = await Promise.all([
       supabase
@@ -413,30 +441,110 @@ export default function Collect() {
 
   const today = todayIST();
   const monthStart = today.slice(0, 8) + '01';
+  const currentMonthText = monthLabel(monthStart);
 
   const charges = useMemo(
     () => familyCharges.filter((c) => c.student_id === student?.id),
     [familyCharges, student]
   );
 
-  const totalBilled = charges.reduce((a, c) => a + Number(c.net_amount), 0);
+  const billedTillCurrentCharges = charges.filter((c) => c.period <= monthStart);
+  const totalBilled = billedTillCurrentCharges.reduce((a, c) => a + Number(c.net_amount), 0);
   const totalPaid = charges.reduce((a, c) => a + Number(c.paid), 0);
-  const dueUnpaid = charges.filter((c) => c.due_date <= today && Number(c.balance) > 0);
+  const dueUnpaid = charges.filter((c) => c.period <= monthStart && Number(c.balance) > 0);
   const outstanding = dueUnpaid.reduce((a, c) => a + Number(c.balance), 0);
   const backDueRows = dueUnpaid.filter((c) => c.period < monthStart);
   const backDues = backDueRows.reduce((a, c) => a + Number(c.balance), 0);
 
   const familyTotals = useMemo(() => {
-    const billed = familyCharges.reduce((a, c) => a + Number(c.net_amount), 0);
+    const billed = familyCharges
+      .filter((c) => c.period <= monthStart)
+      .reduce((a, c) => a + Number(c.net_amount), 0);
     const paid = familyCharges.reduce((a, c) => a + Number(c.paid), 0);
     const back = familyCharges
       .filter((c) => c.period < monthStart && Number(c.balance) > 0)
       .reduce((a, c) => a + Number(c.balance), 0);
     const out = familyCharges
-      .filter((c) => c.due_date <= today && Number(c.balance) > 0)
+      .filter((c) => c.period <= monthStart && Number(c.balance) > 0)
       .reduce((a, c) => a + Number(c.balance), 0);
     return { billed, paid, back, out };
-  }, [familyCharges, monthStart, today]);
+  }, [familyCharges, monthStart]);
+
+  // WhatsApp Dues Reminder Links (Directory Row, Active Student Ledger, & Combined Siblings)
+  function getDirectoryWhatsAppUrl(s: any, dueAmt: number) {
+    const backAmt = backDueByStudent[s.id] || 0;
+    const curAmt = Math.max(0, dueAmt - backAmt);
+    const clsLine = `${s.classes?.name || ''} ${s.section || ''}`.trim();
+    const lines = [
+      `*ADARSH AVASIYA SCHOOL*`,
+      `Laukahi, Madhubani (Bihar) - 847108`,
+      ``,
+      `Dear ${s.guardian_name || 'Parent'},`,
+      `Fee dues reminder for *${s.name}* (Adm #${s.admission_no}${clsLine ? ` · Class: ${clsLine}` : ''}):`,
+      backAmt > 0 ? `• Back Dues (before ${currentMonthText}): ${inr(backAmt)}` : '',
+      curAmt > 0 ? `• Current Month (${currentMonthText}): ${inr(curAmt)}` : '',
+      `*Total Payable Till ${currentMonthText}: ${inr(dueAmt)}*`,
+      ``,
+      `Kindly clear the pending school fees at the earliest.`,
+      `Thank you.`,
+    ].filter((line, idx, arr) => line !== '' || (arr[idx - 1] !== '' && idx < arr.length - 1));
+
+    return buildWhatsAppUrl(s.phone, lines.join('\n'));
+  }
+
+  const studentDuesWhatsAppUrl = useMemo(() => {
+    if (!student || outstanding <= 0) return '';
+    const clsLine = `${student.classes?.name || ''} ${student.section || ''}`.trim();
+    const itemLines = dueUnpaid.slice(0, 10).map(
+      (c) => `• ${monthLabel(c.period)} (${heads[c.fee_head_id] || 'Fee'}): ${inr(c.balance)}`
+    );
+    if (dueUnpaid.length > 10) {
+      itemLines.push(`• ...and ${dueUnpaid.length - 10} more item(s)`);
+    }
+    const lines = [
+      `*ADARSH AVASIYA SCHOOL*`,
+      `Laukahi, Madhubani (Bihar) - 847108`,
+      ``,
+      `Dear ${student.guardian_name || 'Parent'},`,
+      `Fee dues statement for *${student.name}* (Adm #${student.admission_no}${clsLine ? ` · Class: ${clsLine}` : ''}):`,
+      ...itemLines,
+      backDues > 0 ? `Back Dues: ${inr(backDues)}` : '',
+      `*Total Payable Till ${currentMonthText}: ${inr(outstanding)}*`,
+      ``,
+      `Kindly deposit the dues at the school counter or via UPI.`,
+      `Thank you.`,
+    ].filter((line, idx, arr) => line !== '' || (arr[idx - 1] !== '' && idx < arr.length - 1));
+
+    return buildWhatsAppUrl(student.phone, lines.join('\n'));
+  }, [student, outstanding, dueUnpaid, heads, backDues, currentMonthText]);
+
+  const familyDuesWhatsAppUrl = useMemo(() => {
+    if (!student || siblings.length <= 1 || familyTotals.out <= 0) return '';
+    const sibLines = siblings
+      .map((sib) => {
+        const sibDue = familyCharges
+          .filter((c) => c.student_id === sib.id && c.period <= monthStart && Number(c.balance) > 0)
+          .reduce((a, c) => a + Number(c.balance), 0);
+        if (sibDue <= 0) return '';
+        return `• *${sib.name}* (${sib.class_name} ${sib.section || ''}) — Due: *${inr(sibDue)}*`;
+      })
+      .filter(Boolean);
+
+    const lines = [
+      `*ADARSH AVASIYA SCHOOL*`,
+      `Laukahi, Madhubani (Bihar) - 847108`,
+      ``,
+      `Dear ${student.guardian_name || 'Parent'},`,
+      `Combined family fee dues reminder up to *${currentMonthText}*:`,
+      ...sibLines,
+      `*Total Family Payable: ${inr(familyTotals.out)}*`,
+      ``,
+      `Kindly clear the pending dues at the earliest.`,
+      `Thank you.`,
+    ];
+
+    return buildWhatsAppUrl(student.phone, lines.join('\n'));
+  }, [student, siblings, familyCharges, familyTotals.out, monthStart, currentMonthText]);
 
   const siblingMap = useMemo(
     () => Object.fromEntries(siblings.map((s) => [s.id, s])),
@@ -512,11 +620,16 @@ export default function Collect() {
     const bal = Number(c.balance);
     const paid = Number(c.paid);
     if (filter === 'back') return c.period < monthStart && bal > 0;
-    if (filter === 'due') return c.due_date <= today && bal > 0;
+    if (filter === 'due') return c.period <= monthStart && bal > 0;
     if (filter === 'paid') return paid > 0;
-    if (filter === 'upcoming') return c.due_date > today && bal > 0;
-    return true;
+    if (filter === 'upcoming') return c.period > monthStart && bal > 0;
+    return c.period <= monthStart || paid > 0;
   });
+
+  const selectableMonths = useMemo(
+    () => academicMonths.filter((m) => m <= monthStart || filter === 'upcoming'),
+    [academicMonths, monthStart, filter]
+  );
 
   async function resolveExtraFeeItems(
     targetChoice: string,
@@ -725,7 +838,7 @@ export default function Collect() {
     if (c.period < monthStart) {
       return { label: 'Back Due', color: '#991b1b', bg: '#fee2e2' };
     }
-    if (c.due_date <= today) {
+    if (c.period <= monthStart) {
       return { label: 'Due', color: '#b91c1c', bg: '#fee2e2' };
     }
     return { label: 'Upcoming', color: '#475569', bg: '#f1f5f9' };
@@ -906,8 +1019,8 @@ export default function Collect() {
                     <th>Class</th>
                     <th>Parent &amp; Mobile No</th>
                     <th>Type / Route</th>
-                    <th className="right">Due Till Today</th>
-                    <th>Action</th>
+                    <th className="right">Due Till {currentMonthText}</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -975,26 +1088,54 @@ export default function Collect() {
                           )}
                         </td>
                         <td>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              pick(s);
-                            }}
-                            style={{
-                              padding: '5px 12px',
-                              borderRadius: 6,
-                              border: 'none',
-                              background: '#1e3a5f',
-                              color: '#ffffff',
-                              fontSize: 13,
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                              whiteSpace: 'nowrap',
-                            }}
+                          <div
+                            style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'nowrap' }}
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            Collect Fee
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => pick(s)}
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: 6,
+                                border: 'none',
+                                background: '#1e3a5f',
+                                color: '#ffffff',
+                                fontSize: 12,
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              Collect Fee
+                            </button>
+
+                            {dueAmt > 0 && (
+                              <a
+                                href={getDirectoryWhatsAppUrl(s, dueAmt)}
+                                target="_blank"
+                                rel="noreferrer"
+                                title={
+                                  s.phone
+                                    ? `Forward dues message to ${s.phone} on WhatsApp`
+                                    : 'Forward dues message on WhatsApp'
+                                }
+                                style={{
+                                  display: 'inline-block',
+                                  padding: '5px 10px',
+                                  borderRadius: 6,
+                                  background: '#16a34a',
+                                  color: '#ffffff',
+                                  fontSize: 12,
+                                  fontWeight: 600,
+                                  textDecoration: 'none',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                Send Dues
+                              </a>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1060,12 +1201,32 @@ export default function Collect() {
                 </div>
                 <div style={{ fontSize: 13, textAlign: 'right' }}>
                   <div>
-                    Family Outstanding till today:{' '}
+                    Family Outstanding till {currentMonthText}:{' '}
                     <strong style={{ color: '#b91c1c' }}>{inr(familyTotals.out)}</strong>
                   </div>
-                  <div className="muted">
-                    Total Family Billed: {inr(familyTotals.billed)} · Paid: {inr(familyTotals.paid)}
+                  <div className="muted" style={{ marginBottom: 4 }}>
+                    Billed Till {currentMonthText}: {inr(familyTotals.billed)} · Paid:{' '}
+                    {inr(familyTotals.paid)}
                   </div>
+                  {familyDuesWhatsAppUrl && (
+                    <a
+                      href={familyDuesWhatsAppUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{
+                        display: 'inline-block',
+                        padding: '5px 12px',
+                        borderRadius: 6,
+                        background: '#16a34a',
+                        color: '#ffffff',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        textDecoration: 'none',
+                      }}
+                    >
+                      Forward Family Dues on WhatsApp
+                    </a>
+                  )}
                 </div>
               </div>
 
@@ -1080,7 +1241,7 @@ export default function Collect() {
                         {selectedMonth ? `${monthLabel(selectedMonth)} Due` : 'Month Due'}
                       </th>
                       <th className="right">Back Dues</th>
-                      <th className="right">Total Year Due</th>
+                      <th className="right">Due Till {currentMonthText}</th>
                       <th>Action</th>
                     </tr>
                   </thead>
@@ -1093,8 +1254,8 @@ export default function Collect() {
                       const sibBackDue = sibAllCharges
                         .filter((c) => c.period < monthStart && Number(c.balance) > 0)
                         .reduce((a, c) => a + Number(c.balance), 0);
-                      const sibYearDue = sibAllCharges
-                        .filter((c) => Number(c.balance) > 0)
+                      const sibDueTillCur = sibAllCharges
+                        .filter((c) => c.period <= monthStart && Number(c.balance) > 0)
                         .reduce((a, c) => a + Number(c.balance), 0);
                       const isCurrent = sib.id === student.id;
                       const isChecked = effectivePayStudentIds.includes(sib.id);
@@ -1154,7 +1315,7 @@ export default function Collect() {
                           >
                             {inr(sibBackDue)}
                           </td>
-                          <td className="right">{inr(sibYearDue)}</td>
+                          <td className="right">{inr(sibDueTillCur)}</td>
                           <td>
                             {!isCurrent ? (
                               <button
@@ -1188,12 +1349,13 @@ export default function Collect() {
             </div>
           )}
 
-          {/* Active Student Details & 12-Month Ledger */}
+          {/* Active Student Details & Ledger (Up to Current Month by Default) */}
           <div className="card">
             <div
               style={{
                 display: 'flex',
                 justifyContent: 'space-between',
+                alignItems: 'flex-start',
                 flexWrap: 'wrap',
                 gap: 12,
               }}
@@ -1225,11 +1387,32 @@ export default function Collect() {
                   </span>
                 </div>
               </div>
+
+              {studentDuesWhatsAppUrl && (
+                <a
+                  href={studentDuesWhatsAppUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{
+                    display: 'inline-block',
+                    padding: '8px 14px',
+                    borderRadius: 6,
+                    background: '#16a34a',
+                    color: '#ffffff',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    textDecoration: 'none',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  Forward Dues on WhatsApp
+                </a>
+              )}
             </div>
 
             <div className="grid" style={{ marginTop: 14 }}>
               <div className="stat">
-                <div className="muted">Total billed (year)</div>
+                <div className="muted">Total billed (till {currentMonthText})</div>
                 <div className="v">{inr(totalBilled)}</div>
               </div>
               <div className="stat">
@@ -1239,13 +1422,13 @@ export default function Collect() {
                 </div>
               </div>
               <div className="stat">
-                <div className="muted">Back dues (before this month)</div>
+                <div className="muted">Back dues (before {currentMonthText})</div>
                 <div className="v" style={{ color: backDues > 0 ? '#b91c1c' : undefined }}>
                   {inr(backDues)}
                 </div>
               </div>
               <div className="stat">
-                <div className="muted">Outstanding till today</div>
+                <div className="muted">Outstanding till {currentMonthText}</div>
                 <div className="v">{inr(outstanding)}</div>
               </div>
             </div>
@@ -1253,14 +1436,14 @@ export default function Collect() {
             <div className="row" style={{ marginTop: 14, marginBottom: 10, gap: 8 }}>
               {(
                 [
-                  ['all', `All charges (${charges.length})`],
+                  ['all', `Till ${currentMonthText} (${billedTillCurrentCharges.length})`],
                   ['back', `Back dues (${backDueRows.length})`],
-                  ['due', `Due till today (${dueUnpaid.length})`],
+                  ['due', `Due now (${dueUnpaid.length})`],
                   ['paid', `Paid (${charges.filter((c) => Number(c.paid) > 0).length})`],
                   [
                     'upcoming',
                     `Upcoming (${
-                      charges.filter((c) => c.due_date > today && Number(c.balance) > 0).length
+                      charges.filter((c) => c.period > monthStart && Number(c.balance) > 0).length
                     })`,
                   ],
                 ] as const
@@ -1301,7 +1484,7 @@ export default function Collect() {
                 <tbody>
                   {filteredCharges.map((c) => {
                     const st = statusBadge(c);
-                    const isUpcoming = c.due_date > today && Number(c.balance) > 0;
+                    const isUpcoming = c.period > monthStart && Number(c.balance) > 0;
                     const isSelectedMonth = c.period === selectedMonth;
                     const rowAllocs = allocMap[c.id] || [];
                     return (
@@ -1417,7 +1600,7 @@ export default function Collect() {
                     setAmountEdited(false);
                   }}
                 >
-                  {academicMonths.map((m) => {
+                  {selectableMonths.map((m) => {
                     const mDue = familyCharges
                       .filter(
                         (c) =>
